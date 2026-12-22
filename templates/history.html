@@ -1,0 +1,323 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Detection History | DNS Detector</title>
+
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            background: #080b18;
+            color: #ffffff;
+            padding: 30px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: auto;
+        }
+
+        h1 {
+            color: #a78bfa;
+            margin-bottom: 10px;
+        }
+
+        .subtitle {
+            color: #a0a5bd;
+            margin-bottom: 25px;
+        }
+
+        .back-link {
+            display: inline-block;
+            color: white;
+            background: #6d28d9;
+            padding: 11px 18px;
+            border-radius: 8px;
+            text-decoration: none;
+            margin-bottom: 25px;
+        }
+
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 18px;
+            margin-bottom: 30px;
+        }
+
+        .card {
+            background: #151a2e;
+            padding: 22px;
+            border-radius: 12px;
+            border: 1px solid #292f49;
+        }
+
+        .card h3 {
+            color: #a0a5bd;
+            font-size: 14px;
+            margin-bottom: 12px;
+        }
+
+        .card p {
+            font-size: 27px;
+            font-weight: bold;
+            color: #a78bfa;
+        }
+
+        .table-container {
+            background: #151a2e;
+            padding: 22px;
+            border-radius: 12px;
+            overflow-x: auto;
+        }
+
+        h2 {
+            margin-bottom: 20px;
+            color: #c4b5fd;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            min-width: 750px;
+        }
+
+        th, td {
+            padding: 14px;
+            text-align: left;
+            border-bottom: 1px solid #30364f;
+        }
+
+        th {
+            color: #a78bfa;
+            background: #1d233b;
+        }
+
+        td {
+            color: #e0e3f0;
+        }
+
+        .benign {
+            color: #4ade80;
+            font-weight: bold;
+        }
+
+        .malicious {
+            color: #fb7185;
+            font-weight: bold;
+        }
+
+        .empty {
+            text-align: center;
+            padding: 30px;
+            color: #a0a5bd;
+        }
+        .export-btn {
+    display: inline-block;
+    background: #059669;
+    color: white;
+    padding: 12px 20px;
+    border-radius: 8px;
+    text-decoration: none;
+    margin-bottom: 20px;
+    transition: 0.3s;
+}
+
+.export-btn:hover {
+    background: #10b981;
+}
+.clear-btn {
+    background: #dc2626;
+    color: white;
+    padding: 12px 20px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 15px;
+    transition: 0.3s;
+}
+
+.clear-btn:hover {
+    background: #ef4444;
+}
+    </style>
+</head>
+
+<body>
+    <div class="container">
+
+        <a href="/" class="back-link">← Back to Dashboard</a>
+
+        <h1>Detection History</h1>
+        <p class="subtitle">
+            View all previously analyzed CSV files and their detection results.
+        </p>
+
+        <div class="cards">
+
+            <div class="card">
+                <h3>Total Analysis Sessions</h3>
+                <p>{{ total_sessions }}</p>
+            </div>
+
+            <div class="card">
+                <h3>Total Records Processed</h3>
+                <p>{{ total_records }}</p>
+            </div>
+
+            <div class="card">
+                <h3>Total Benign Records</h3>
+                <p>{{ total_benign }}</p>
+            </div>
+
+            <div class="card">
+                <h3>Total Malicious Records</h3>
+                <p>{{ total_malicious }}</p>
+            </div>
+
+        </div>
+
+        <div class="table-container">
+
+            <h2>Previous Detection Sessions</h2>
+            <a href="/export-history" class="export-btn">
+    📥 Export Detection History
+</a>
+<form action="/clear-history" method="POST"
+      onsubmit="return confirm('Are you sure you want to delete all detection history? This action cannot be undone.');"
+      style="display: inline-block; margin-left: 10px;">
+
+    <button type="submit" class="clear-btn">
+        🗑️ Clear History
+    </button>
+
+</form>
+            <div style="margin-bottom: 20px;">
+    <input
+        type="text"
+        id="historySearch"
+        placeholder="🔍 Search by filename..."
+        onkeyup="searchHistory()"
+        style="
+            width: 100%;
+            max-width: 400px;
+            padding: 13px;
+            border-radius: 8px;
+            border: 1px solid #444;
+            background: #080b18;
+            color: white;
+            font-size: 15px;
+        "
+    >
+</div>
+<div style="margin-bottom: 20px;">
+    <select id="historyFilter"
+            onchange="filterHistory()"
+            style="
+                padding: 12px;
+                border-radius: 8px;
+                background: #080b18;
+                color: white;
+                border: 1px solid #444;
+                font-size: 15px;
+            ">
+        <option value="all">All Sessions</option>
+        <option value="benign">Benign Traffic Only</option>
+        <option value="malicious">Malicious Traffic Only</option>
+    </select>
+</div>
+
+            <table id="historyTable">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Filename</th>
+                        <th>Total Records</th>
+                        <th>Benign</th>
+                        <th>Malicious</th>
+                        <th>Analysis Time</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for record in history %}
+                    <tr>
+                       <td>
+    <a href="/history/{{ record['id'] }}"
+       style="color: #a78bfa; text-decoration: none;">
+        #{{ record["id"] }}
+    </a>
+</td>
+
+<td>
+    <a href="/history/{{ record['id'] }}"
+       style="color: #ffffff; text-decoration: none;">
+        {{ record["filename"] }}
+    </a>
+</td>
+                        <td>{{ record["total_records"] }}</td>
+                        <td class="benign">{{ record["benign_count"] }}</td>
+                        <td class="malicious">{{ record["malicious_count"] }}</td>
+                        <td>{{ record["analysis_time"] }}</td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="6" class="empty">
+                            No detection history available yet.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+
+        </div>
+
+    </div>
+</body>
+<script>
+
+function applyHistoryFilters() {
+    let searchValue = document.getElementById("historySearch").value.toLowerCase();
+    let filterValue = document.getElementById("historyFilter").value;
+
+    let table = document.getElementById("historyTable");
+    let rows = table.getElementsByTagName("tr");
+
+    for (let i = 1; i < rows.length; i++) {
+        let cells = rows[i].getElementsByTagName("td");
+
+        if (cells.length < 6) continue;
+
+        let filename = cells[1].textContent.toLowerCase();
+        let benign = parseInt(cells[3].textContent) || 0;
+        let malicious = parseInt(cells[4].textContent) || 0;
+
+        let matchesSearch = filename.includes(searchValue);
+
+        let matchesFilter =
+    filterValue === "all" ||
+    (filterValue === "benign" && benign > malicious) ||
+    (filterValue === "malicious" && malicious > benign);
+
+        rows[i].style.display =
+            matchesSearch && matchesFilter ? "" : "none";
+    }
+}
+
+function searchHistory() {
+    applyHistoryFilters();
+}
+
+function filterHistory() {
+    applyHistoryFilters();
+}
+
+</script>
+</html>
