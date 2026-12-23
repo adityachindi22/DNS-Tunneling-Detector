@@ -84,8 +84,9 @@ init_db()
 MODEL_PATH = "models/dns_model.pkl"
 METRICS_PATH = "models/model_metrics.json"
 CONFUSION_PATH = "models/confusion_matrix.json"
-
 model = joblib.load(MODEL_PATH)
+model.set_params(classifier__n_jobs=1)
+
 
 with open(METRICS_PATH, "r") as file:
     model_metrics = json.load(file)
@@ -201,7 +202,7 @@ def upload():
         # Process the CSV in batches of 5,000 rows
         file.stream.seek(0)
 
-        for chunk in pd.read_csv(file, chunksize=5000):
+        for chunk in pd.read_csv(file, chunksize=1000):
 
             if chunk.empty:
                 continue
