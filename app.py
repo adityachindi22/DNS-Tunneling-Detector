@@ -9,6 +9,8 @@ import sqlite3
 from datetime import datetime
 import csv
 import time
+import tempfile
+import uuid
 
 app = Flask(__name__)
 SERVER_START_TIME = time.time()
@@ -157,8 +159,11 @@ feature_values=feature_values
         return f"Prediction error: {str(e)}", 500
 
 
+
 @app.route("/upload", methods=["POST"])
 def upload():
+    report_path = None
+
     try:
         file = request.files.get("file")
 
@@ -168,71 +173,133 @@ def upload():
         if not file.filename.lower().endswith(".csv"):
             return "Only CSV files are allowed.", 400
 
-        data = pd.read_csv(file)
+        # Read only the CSV header first
+        file.stream.seek(0)
+        columns = pd.read_csv(file, nrows=0).columns
 
-        missing = [f for f in FEATURES if f not in data.columns]
+        missing = [f for f in FEATURES if f not in columns]
 
         if missing:
             return "Missing required columns: " + ", ".join(missing), 400
 
-        if data.empty:
-            return "The uploaded CSV contains no records.", 400
+        # Generate a unique temporary report filename
+        report_id = str(uuid.uuid4())
 
-        input_data = data[FEATURES].apply(
-            pd.to_numeric, errors="coerce"
+        report_path = os.path.join(
+            tempfile.gettempdir(),
+            f"dns_prediction_{report_id}.csv"
         )
 
-        if input_data.isna().all(axis=1).any():
-            return "Some rows contain no valid feature values.", 400
+        total_records = 0
+        benign_count = 0
+        malicious_count = 0
 
-        predictions = model.predict(input_data)
-        probabilities = model.predict_proba(input_data)
+        preview_data = pd.DataFrame()
+        recent_data = pd.DataFrame()
+        first_batch = True
 
-        data["Prediction"] = [
-            "Malicious Traffic" if p == 1 else "Benign Traffic"
-            for p in predictions
-        ]
+        # Process the CSV in batches of 5,000 rows
+        file.stream.seek(0)
 
-        data["Confidence (%)"] = [
-            round(max(prob) * 100, 2)
-            for prob in probabilities
-        ]
+        for chunk in pd.read_csv(file, chunksize=5000):
 
-        data["Prediction"] = data["Prediction"].astype(str)
+            if chunk.empty:
+                continue
 
-        benign_count = int((predictions == 0).sum())
-        malicious_count = int((predictions == 1).sum())
+            input_data = chunk[FEATURES].apply(
+                pd.to_numeric, errors="coerce"
+            )
 
-                # Save CSV analysis to detection history
+            if input_data.isna().all(axis=1).any():
+                raise ValueError(
+                    "Some rows contain no valid feature values."
+                )
+
+            predictions = model.predict(input_data)
+            probabilities = model.predict_proba(input_data)
+
+            chunk["Prediction"] = [
+                "Malicious Traffic" if p == 1 else "Benign Traffic"
+                for p in predictions
+            ]
+
+            chunk["Confidence (%)"] = (
+                probabilities.max(axis=1) * 100
+            ).round(2)
+
+            benign_count += int((predictions == 0).sum())
+            malicious_count += int((predictions == 1).sum())
+
+            total_records += len(chunk)
+
+            # Keep only the first 100 records for preview
+            if len(preview_data) < 100:
+                remaining = 100 - len(preview_data)
+
+                preview_data = pd.concat(
+                    [preview_data, chunk.head(remaining)],
+                    ignore_index=True
+                )
+
+            # Keep only the latest 10 records
+            recent_data = pd.concat(
+                [recent_data, chunk],
+                ignore_index=True
+            ).tail(10)
+
+            # Write each processed batch to the report file
+            chunk.to_csv(
+                report_path,
+                index=False,
+                mode="w" if first_batch else "a",
+                header=first_batch
+            )
+
+            first_batch = False
+
+        if total_records == 0:
+            return "The uploaded CSV contains no records.", 400
+
+        # Save CSV analysis to detection history
         save_history(
             file.filename,
-            len(data),
+            total_records,
             benign_count,
             malicious_count
         )
 
-        report = data.to_csv(index=False).encode("utf-8")
+        # Prepare preview records
+        preview = preview_data.copy()
 
-        
-        preview = data.head(100).copy()
-        preview.insert(0, "Record No.", range(1, len(preview) + 1))
+        preview.insert(
+            0,
+            "Record No.",
+            range(1, len(preview) + 1)
+        )
+
         preview_records = preview.to_dict(orient="records")
 
-        recent = data.tail(10).copy()
+        # Prepare latest 10 records
+        recent = recent_data.copy()
+
         recent.insert(
             0,
             "Record No.",
-            range(len(data) - len(recent) + 1, len(data) + 1)
+            range(
+                total_records - len(recent) + 1,
+                total_records + 1
+            )
         )
+
         recent_records = recent.to_dict(orient="records")
 
         return render_template(
             "index.html",
-            total=len(data),
+            total=total_records,
             benign=benign_count,
             malicious=malicious_count,
             report_available=True,
-            report_data=report.decode("utf-8"),
+            report_id=report_id,
             chart_labels=["Benign Traffic", "Malicious Traffic"],
             chart_values=[benign_count, malicious_count],
             preview_records=preview_records,
@@ -240,27 +307,49 @@ def upload():
             model_metrics=model_metrics,
             confusion_data=confusion_data,
             feature_labels=feature_labels,
-feature_values=feature_values
+            feature_values=feature_values
         )
 
     except Exception as e:
+
+        # Remove an incomplete report if processing fails
+        if report_path and os.path.exists(report_path):
+            os.remove(report_path)
+
         return f"CSV processing error: {str(e)}", 400
+
 
 
 @app.route("/download", methods=["POST"])
 def download():
-    report_data = request.form.get("report_data", "")
+    report_id = request.form.get("report_id", "")
 
-    if not report_data:
-        return "No prediction report available.", 400
+    try:
+        report_id = str(uuid.UUID(report_id))
+    except ValueError:
+        return "Invalid report ID.", 400
 
-    return send_file(
-        io.BytesIO(report_data.encode("utf-8")),
+    report_path = os.path.join(
+        tempfile.gettempdir(),
+        f"dns_prediction_{report_id}.csv"
+    )
+
+    if not os.path.exists(report_path):
+        return "Prediction report not found or expired. Please upload the CSV again.", 404
+
+    response = send_file(
+        report_path,
         mimetype="text/csv",
         as_attachment=True,
         download_name="dns_prediction_report.csv"
     )
 
+    response.call_on_close(
+        lambda: os.remove(report_path)
+        if os.path.exists(report_path) else None
+    )
+
+    return response
 
 @app.route("/history")
 def history():

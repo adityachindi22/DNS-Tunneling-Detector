@@ -2524,7 +2524,7 @@ aspectRatio: 1.8,
 
 
     <form action="/download" method="POST" id="reports">
-        <textarea name="report_data" hidden>{{ report_data }}</textarea>
+        <input type="hidden" name="report_id" value="{{ report_id }}">
         <button type="submit">Download Prediction Report</button>
     </form>
 </div>
